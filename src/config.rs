@@ -4,7 +4,7 @@
 use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -68,22 +68,44 @@ pub fn stamp(paths: &Paths) -> Option<(SystemTime, u64)> {
 impl Config {
     /// Read the config; a missing or unreadable file gives the defaults.
     /// A corrupt file is moved aside (config.toml.bad) rather than silently overwritten.
-    pub fn load(paths: &Paths) -> Config {
-        let text = match fs::read_to_string(&paths.config_file) {
-            Ok(t) => t,
-            Err(_) => return Config::default(),
-        };
-        match toml::from_str::<Config>(&text) {
-            Ok(mut c) => {
-                c.sanitize();
-                c
-            }
-            Err(_) => {
-                let _ = fs::rename(&paths.config_file, paths.config_file.with_extension("toml.bad"));
-                Config::default()
-            }
+    /// Read the config; a missing or unreadable file gives the defaults.
+/// A corrupt file is moved aside (config.toml.bad) rather than silently overwritten.
+pub fn load(paths: &Paths) -> Config {
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(&paths.config_file)
+    {
+        Ok(file) => file,
+        Err(_) => return Config::default(),
+    };
+
+    // Only accept regular files.
+    match file.metadata() {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        _ => return Config::default(),
+    }
+
+    let mut text = String::new();
+
+    if file.read_to_string(&mut text).is_err() {
+        return Config::default();
+    }
+
+    match toml::from_str::<Config>(&text) {
+        Ok(mut c) => {
+            c.sanitize();
+            c
+        }
+        Err(_) => {
+            let _ = fs::rename(
+                &paths.config_file,
+                paths.config_file.with_extension("toml.bad"),
+            );
+            Config::default()
         }
     }
+}
 
        /// Atomic save with private permissions and a unique temporary file.
     pub fn save(&self, paths: &Paths) -> io::Result<()> {
