@@ -6,7 +6,7 @@ use crate::paths::Paths;
 use crate::status;
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -205,7 +205,30 @@ pub fn setup_script() -> String {
 
 /// `--setup-permissions` when already root: just run the script.
 pub fn run_setup_as_root() -> Result<(), String> {
-    let out = Command::new("sh").arg("-c").arg(setup_script()).output().map_err(|e| e.to_string())?;
+    let mut child = Command::new("sh")
+        .arg("-s")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+
+    let script = setup_script();
+
+    let write_result = child
+        .stdin
+        .take()
+        .expect("stdin was not configured")
+        .write_all(script.as_bytes());
+
+    if let Err(e) = write_result {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.to_string());
+    }
+
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+
     if out.status.success() {
         Ok(())
     } else {
