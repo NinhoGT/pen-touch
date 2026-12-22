@@ -41,7 +41,6 @@ impl Paths {
             menu_file: data_home.join("applications/pen-touch.desktop"),
             icon_file: data_home.join("icons/hicolor/256x256/apps/pen-touch.png"),
         }
-
     }
 
     /// Creates and validates the private configuration directory.
@@ -54,13 +53,15 @@ impl Paths {
             io::Error::new(io::ErrorKind::InvalidInput, "Invalid config parent directory")
         })?;
 
-        // The parent must already exist and be a real directory.
-        let parent_meta = fs::symlink_metadata(parent)?;
+        // Create the XDG configuration directory if it does not exist.
+        fs::create_dir_all(parent)?;
+
+        let parent_meta = fs::metadata(parent)?;
 
         if !parent_meta.file_type().is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Config parent is not a real directory",
+                "Config parent is not a directory",
             ));
         }
 
