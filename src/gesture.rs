@@ -767,6 +767,7 @@ mod tests {
             Out::TouchUp
         ]
     );
+    }
 
     #[test]
     fn press_of_0_4_s_without_moving_is_a_click_not_a_right_click() {
@@ -782,10 +783,10 @@ mod tests {
             Out::TouchUp
         ]
     );
+    }
 
     // ------------------------------------------------------------ double / triple click
 
-    #[test]
     #[test]
     fn quick_repeat_taps_snap_together_for_double_and_triple_touch() {
         let mut r = Rig::new();
@@ -1087,11 +1088,12 @@ mod tests {
         .position(|o| *o == Out::TouchDown(5000.0, 3000.0))
         .unwrap();
     
-    assert_eq!(
-        outs[touch - 1],
-        Out::Pointer(5000.0, 3000.0),
-        "cursor must be positioned before the touch"
-    );
+        assert_eq!(
+            outs[touch - 1],
+            Out::Pointer(5000.0, 3000.0),
+            "cursor must be positioned before the touch"
+        );
+    }
 
     #[test]
     fn cursor_resumes_following_the_pen_after_a_tap() {
