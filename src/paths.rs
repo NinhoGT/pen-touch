@@ -41,6 +41,57 @@ impl Paths {
             menu_file: data_home.join("applications/pen-touch.desktop"),
             icon_file: data_home.join("icons/hicolor/256x256/apps/pen-touch.png"),
         }
+
+    }
+
+    /// Creates and validates the private configuration directory.
+    pub fn prepare_config_dir(&self) -> io::Result<()> {
+        let dir = self.config_file.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid config directory")
+        })?;
+
+        let parent = dir.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid config parent directory")
+        })?;
+
+        // The parent must already exist and be a real directory.
+        let parent_meta = fs::symlink_metadata(parent)?;
+
+        if !parent_meta.file_type().is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Config parent is not a real directory",
+            ));
+        }
+
+        // Create the application directory with private permissions.
+        match DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+
+        // Reject symbolic links, non-directories and directories owned by another user.
+        let metadata = fs::symlink_metadata(dir)?;
+
+        if !metadata.file_type().is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Config path is not a real directory",
+            ));
+        }
+
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Config directory belongs to another user",
+            ));
+        }
+
+        // Ensure private permissions.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+
+        Ok(())
     }
 
     /// Creates and validates the private runtime directory.
