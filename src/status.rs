@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -129,6 +129,13 @@ fn open_lock(paths: &Paths) -> io::Result<File> {
 
         // Validate the opened lock file.
     let metadata = file.metadata()?;
+
+        if metadata.nlink() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Lock file has unexpected hard links",
+            ));
+        }
 
     if !metadata.file_type().is_file() {
         return Err(io::Error::new(
