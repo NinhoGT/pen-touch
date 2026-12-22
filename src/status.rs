@@ -4,8 +4,12 @@
 use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,16 +47,55 @@ impl Status {
     }
 
     pub fn write(&self, paths: &Paths) -> io::Result<()> {
-        if let Some(dir) = paths.status_file.parent() {
-            fs::create_dir_all(dir)?;
+        paths.prepare_runtime_dir()?;
+
+        let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        let tmp = loop {
+            let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = paths.status_file.with_extension(format!(
+                "json.{}.{}.tmp",
+                std::process::id(),
+                id
+            ));
+
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(&path)
+            {
+                Ok(file) => break (path, file),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        };
+
+        let (tmp_path, mut file) = tmp;
+
+        let result = (|| {
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            fs::rename(&tmp_path, &paths.status_file)?;
+            Ok(())
+        })();
+
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp_path);
         }
-        let tmp = paths.status_file.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec(self).map_err(io::Error::other)?)?;
-        fs::rename(&tmp, &paths.status_file)
+
+        result
     }
 
     pub fn read(paths: &Paths) -> Option<Status> {
-        let bytes = fs::read(&paths.status_file).ok()?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&paths.status_file)
+            .ok()?;
+
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
         serde_json::from_slice(&bytes).ok()
     }
 
@@ -73,10 +116,21 @@ impl Status {
 }
 
 fn open_lock(paths: &Paths) -> io::Result<File> {
-    if let Some(dir) = paths.lock_file.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&paths.lock_file)
+    paths.prepare_runtime_dir()?;
+
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&paths.lock_file)?;
+
+    // Also restrict permissions if the lock file already existed.
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+
+    Ok(file)
 }
 
 fn try_flock(f: &File) -> bool {
@@ -114,8 +168,13 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> Paths {
-        let d = std::env::temp_dir().join(format!("pen-touch-test-{}-{}", name, std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "pen-touch-test-{}-{}",
+            name,
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
         Paths::in_dir(&d)
     }
 
@@ -123,11 +182,14 @@ mod tests {
     fn status_roundtrip() {
         let p = tmp("status");
         assert!(Status::read(&p).is_none());
+
         let mut s = Status::new(State::Active);
         s.device = "Wacom Intuos S Pen".into();
+
         s.write(&p).unwrap();
         assert_eq!(Status::read(&p).unwrap(), s);
         assert_eq!(s.headline(), "On - Wacom Intuos S Pen");
+
         Status::remove(&p);
         assert!(Status::read(&p).is_none());
     }
@@ -135,12 +197,40 @@ mod tests {
     #[test]
     fn only_one_service_can_hold_the_lock() {
         let p = tmp("lock");
+
         assert!(!daemon_alive(&p));
+
         let first = lock_daemon(&p).expect("first service gets the lock");
         assert!(daemon_alive(&p), "window can see the service is running");
         assert!(lock_daemon(&p).is_none(), "a second service is refused");
+
         drop(first);
+
         assert!(!daemon_alive(&p), "lock is released when the service exits");
         assert!(lock_daemon(&p).is_some());
+    }
+
+    #[test]
+    fn runtime_directory_has_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let p = tmp("permissions");
+        p.prepare_runtime_dir().unwrap();
+
+        let dir = p.status_file.parent().unwrap();
+        let metadata = fs::metadata(dir).unwrap();
+
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn status_file_has_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let p = tmp("status-permissions");
+        Status::new(State::Active).write(&p).unwrap();
+
+        let metadata = fs::metadata(&p.status_file).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
     }
 }
