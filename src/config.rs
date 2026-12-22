@@ -138,9 +138,6 @@ impl Config {
         let text = toml::to_string_pretty(&c)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        let dir = paths.config_file.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Invalid config directory")
-        })?;
 
         paths.prepare_config_dir()?;
 
