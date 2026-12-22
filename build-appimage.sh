@@ -36,6 +36,7 @@ esac
 
 command -v curl    >/dev/null || die "curl is required (apt install curl / dnf install curl / pacman -S curl)"
 command -v python3 >/dev/null || die "python3 is required (apt install python3 python3-venv)"
+command -v sha256sum >/dev/null || die "sha256sum is required (install coreutils)"
 
 # ---------------------------------------------------------------- 1. Rust
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
@@ -94,42 +95,61 @@ ln -sf pen-touch.png AppDir/.DirIcon
 say "packing $OUT"
 APPIMAGETOOL_VERSION="1.9.1"
 
-case "$ARCH" in
-  x86_64)
-    APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
-    ;;
-  aarch64)
-    APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
-    ;;
-  armhf)
-    APPIMAGETOOL_SHA256="42b61cba5495d8aaf418a5c9a015a49b85ad92efabcbd3c341f1540440e4e23d"
-    ;;
-  i686)
-    APPIMAGETOOL_SHA256="7ad9ff47c203aae0149b18f6df9e3018b2e2f470ea644a0413e3ded39e9e3bdb"
-    ;;
-  *)
-    die "No verified appimagetool checksum for architecture: $ARCH"
-    ;;
-esac
+get_appimagetool_checksum() {
+  case "$ARCH" in
+    x86_64)
+      echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+      ;;
+    aarch64)
+      echo "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+      ;;
+    armhf)
+      echo "42b61cba5495d8aaf418a5c9a015a49b85ad92efabcbd3c341f1540440e4e23d"
+      ;;
+    i686)
+      echo "7ad9ff47c203aae0149b18f6df9e3018b2e2f470ea644a0413e3ded39e9e3bdb"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
 
 TOOL="${APPIMAGETOOL:-}"
+
 if [ -z "$TOOL" ]; then
   if command -v appimagetool >/dev/null; then
     TOOL="$(command -v appimagetool)"
   else
+    if ! APPIMAGETOOL_SHA256="$(get_appimagetool_checksum)"; then
+      die "No verified appimagetool checksum for architecture: $ARCH"
+    fi
+
     mkdir -p "$TOOLS"
-    if [ ! -x "$TOOLS/appimagetool/AppRun" ]; then
-      say "downloading appimagetool"
-      curl -fsSL -o "$TOOLS/appimagetool.AppImage" \
-  "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${ARCH}.AppImage"
+
+    if [ ! -f "$TOOLS/appimagetool.AppImage" ]; then
+  say "downloading appimagetool"
+
+  curl -fsSL -o "$TOOLS/appimagetool.AppImage" \
+    "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${ARCH}.AppImage"
+fi
 
 echo "$APPIMAGETOOL_SHA256  $TOOLS/appimagetool.AppImage" | sha256sum -c - \
   || die "appimagetool checksum verification failed"
 
 chmod +x "$TOOLS/appimagetool.AppImage"
-      # unpack it so it also works where FUSE is unavailable (containers, some CI)
-      ( cd "$TOOLS" && rm -rf squashfs-root appimagetool && ./appimagetool.AppImage --appimage-extract >/dev/null && mv squashfs-root appimagetool )
-    fi
+
+rm -rf "$TOOLS/appimagetool" "$TOOLS/squashfs-root"
+
+(
+  cd "$TOOLS"
+  ./appimagetool.AppImage --appimage-extract >/dev/null
+  mv squashfs-root appimagetool
+)
+
+[ -x "$TOOLS/appimagetool/AppRun" ] \
+  || die "extracted appimagetool AppRun is missing or not executable"
+
     TOOL="$TOOLS/appimagetool/AppRun"
   fi
 fi
