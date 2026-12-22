@@ -607,14 +607,15 @@ impl Gestures {
     }
 
     // ------------------------------------------------------------------ the end of a contact
-
     fn commit_lift(&mut self, now: f64, out: &mut Vec<Out>) {
-        let lift = self.lift_t.take().unwrap_or(now);
-        let st = self.st;
-        self.st = St::Idle;
-        self.hold_at = None;
-        self.long_at = None;
-        match st {
+    let lift = self.lift_t.take().unwrap_or(now);
+    let st = self.st;
+    self.st = St::Idle;
+    self.hold_at = None;
+    self.long_at = None;
+
+    match st {
+        St::Pending | St::Hold => {
             if lift - self.t_contact >= self.p.min_tap {
                 let a = self.anchor;
                 self.point(a, out);
@@ -622,28 +623,34 @@ impl Gestures {
                 out.push(Out::TouchUp);
                 self.last_tap = Some((now, a.0, a.1));
             }
-            St::Scroll => {
-                if self.touch_down {
-                    out.push(Out::TouchUp);
-                    self.touch_down = false;
-                }
-                self.flush_wheel(out);
-                self.last_tap = None;
-                if !self.p.touch_scroll {
-                    self.start_ease(now); // wheel mode parked the cursor
-                }
+        }
+
+        St::Scroll => {
+            if self.touch_down {
+                out.push(Out::TouchUp);
+                self.touch_down = false;
             }
-            St::Drag => {
-                self.button(Btn::Left, false, out);
-                self.last_tap = None;
-            }
-            St::RightDone => {
-                self.last_tap = None;
+            self.flush_wheel(out);
+            self.last_tap = None;
+            if !self.p.touch_scroll {
                 self.start_ease(now);
             }
-            St::Idle => {}
         }
+
+        St::Drag => {
+            self.button(Btn::Left, false, out);
+            self.last_tap = None;
+        }
+
+        St::RightDone => {
+            self.last_tap = None;
+            self.start_ease(now);
+        }
+
+        St::Idle => {}
     }
+}
+  
 
     fn click(&mut self, now: f64, out: &mut Vec<Out>) {
         let a = self.anchor;
