@@ -142,7 +142,7 @@ impl Config {
             io::Error::new(io::ErrorKind::InvalidInput, "Invalid config directory")
         })?;
 
-        fs::create_dir_all(dir)?;
+        paths.prepare_config_dir()?;
 
         let tmp = loop {
             let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
