@@ -3,8 +3,12 @@
 
 use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 use std::time::SystemTime;
 
 /// How a drag scrolls.
@@ -81,21 +85,63 @@ impl Config {
         }
     }
 
-    /// Atomic save: write a temp file, then rename over the real one, so the service never sees half a file.
+       /// Atomic save with private permissions and a unique temporary file.
     pub fn save(&self, paths: &Paths) -> io::Result<()> {
         let mut c = self.clone();
         c.sanitize();
-        let text = toml::to_string_pretty(&c).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if let Some(dir) = paths.config_file.parent() {
-            fs::create_dir_all(dir)?;
+
+        let text = toml::to_string_pretty(&c)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+        let dir = paths.config_file.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid config directory")
+        })?;
+
+        fs::create_dir_all(dir)?;
+
+        let tmp = loop {
+            let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = paths.config_file.with_extension(format!(
+                "toml.{}.{}.tmp",
+                std::process::id(),
+                id
+            ));
+
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(&path)
+            {
+                Ok(file) => break (path, file),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        };
+
+        let (tmp_path, mut file) = tmp;
+
+        let result = (|| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+
+            fs::rename(&tmp_path, &paths.config_file)?;
+
+            // Ensure the final file also has private permissions.
+            fs::set_permissions(
+                &paths.config_file,
+                fs::Permissions::from_mode(0o600),
+            )?;
+
+            Ok(())
+        })();
+
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp_path);
         }
-        let tmp = paths.config_file.with_extension("toml.tmp");
-        {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(text.as_bytes())?;
-            f.sync_all()?;
-        }
-        fs::rename(&tmp, &paths.config_file)
+
+        result
     }
 
     /// Clamp everything to sane values (also protects against hand-edited files).
