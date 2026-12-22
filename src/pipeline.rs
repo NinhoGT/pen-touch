@@ -377,7 +377,7 @@ pub mod tests {
         assert_eq!(actions(&p), vec![
         Cmd::Down(16384, 16384),
         Cmd::Up
-    ]
+    ]);
         let press = p.sink().cmds.iter().position(|c| *c == Cmd::Btn(Btn::Left, true)).unwrap();
         assert_eq!(p.sink().cmds[press - 1], Cmd::Ptr(16384, 16384));
     }
@@ -478,7 +478,7 @@ pub mod tests {
         assert_eq!(actions(&p), vec![
         Cmd::Down(2156, 3449),
         Cmd::Up
-    ]
+    ]);
     }
 
     #[test]
