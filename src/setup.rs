@@ -439,4 +439,29 @@ mod tests {
     
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn removing_autostart_symlink_does_not_delete_target() {
+        let p = tmp("autostart-symlink");
+    
+        let dir = p.autostart_file.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+    
+        let target = dir.join("target.desktop");
+        fs::write(&target, "external file").unwrap();
+    
+        std::os::unix::fs::symlink(&target, &p.autostart_file).unwrap();
+    
+        sync_integration(
+            &p,
+            Path::new("/opt/pen-touch.AppImage"),
+            false,
+        )
+        .unwrap();
+    
+        assert!(!p.autostart_file.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "external file");
+    
+        let _ = fs::remove_dir_all(p.config_file.parent().unwrap().parent().unwrap());
+    }
 }
