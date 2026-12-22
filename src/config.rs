@@ -61,7 +61,12 @@ impl Default for Config {
 
 /// Cheap fingerprint of the config file, to notice edits made by someone else (CLI, text editor, other window).
 pub fn stamp(paths: &Paths) -> Option<(SystemTime, u64)> {
-    let m = fs::metadata(&paths.config_file).ok()?;
+    let m = fs::symlink_metadata(&paths.config_file).ok()?;
+
+    if !m.file_type().is_file() {
+        return None;
+    }
+
     Some((m.modified().ok()?, m.len()))
 }
 
