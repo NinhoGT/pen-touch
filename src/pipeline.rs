@@ -464,7 +464,15 @@ pub mod tests {
         report(&mut p, 0.1, &[Raw::Abs(ABS_X, 5000), Raw::Abs(ABS_Y, 3000), Raw::Key(BTN_TOUCH, 1)]);
         report(&mut p, 0.2, &[Raw::Key(BTN_TOUCH, 0)]);
         run_to(&mut p, 0.9);
-        let press = p.sink().cmds.iter().position(|c| *c == Cmd::Down(16384, 16384)).unwrap();
+        let want = (
+        (5000.0f64 / 15200.0 * OUT_MAX as f64).round() as i32,
+        (3000.0f64 / 9500.0 * OUT_MAX as f64).round() as i32,
+    );
+    
+    let press = p.sink().cmds
+        .iter()
+        .position(|c| *c == Cmd::Down(want.0, want.1))
+        .unwrap();
         let want = ((5000.0f64 / 15200.0 * OUT_MAX as f64).round() as i32, (3000.0f64 / 9500.0 * OUT_MAX as f64).round() as i32);
         assert_eq!(p.sink().cmds[press - 1], Cmd::Ptr(want.0, want.1));
     }
