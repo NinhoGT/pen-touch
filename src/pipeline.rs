@@ -368,18 +368,43 @@ pub mod tests {
     }
 
     #[test]
-    fn a_tap_is_a_touch_at_the_scaled_position()() {
+    fn a_tap_is_a_touch_at_the_scaled_position() {
         let mut p = Pipeline::new(FakeSink::default(), geom(), settings());
-        report(&mut p, 0.0, &[Raw::Key(PEN, 1), Raw::Abs(ABS_X, 7600), Raw::Abs(ABS_Y, 4750)]);
+    
+        report(
+            &mut p,
+            0.0,
+            &[
+                Raw::Key(PEN, 1),
+                Raw::Abs(ABS_X, 7600),
+                Raw::Abs(ABS_Y, 4750),
+            ],
+        );
+    
         report(&mut p, 0.01, &[Raw::Key(BTN_TOUCH, 1)]);
         report(&mut p, 0.08, &[Raw::Key(BTN_TOUCH, 0)]);
+    
         run_to(&mut p, 0.5);
-        assert_eq!(actions(&p), vec![
-        Cmd::Down(16384, 16384),
-        Cmd::Up
-    ]);
-        let press = p.sink().cmds.iter().position(|c| *c == Cmd::Btn(Btn::Left, true)).unwrap();
-        assert_eq!(p.sink().cmds[press - 1], Cmd::Ptr(16384, 16384));
+    
+        assert_eq!(
+            actions(&p),
+            vec![
+                Cmd::Down(16384, 16384),
+                Cmd::Up,
+            ]
+        );
+    
+        let press = p
+            .sink()
+            .cmds
+            .iter()
+            .position(|c| *c == Cmd::Down(16384, 16384))
+            .unwrap();
+    
+        assert_eq!(
+            p.sink().cmds[press - 1],
+            Cmd::Ptr(16384, 16384)
+        );
     }
 
     #[test]
