@@ -127,10 +127,28 @@ fn open_lock(paths: &Paths) -> io::Result<File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&paths.lock_file)?;
 
+        // Validate the opened lock file.
+    let metadata = file.metadata()?;
+
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Lock path is not a regular file",
+        ));
+    }
+
+    if metadata.uid() != unsafe { libc::geteuid() } {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Lock file belongs to another user",
+        ));
+    }
+
     // Also restrict permissions if the lock file already existed.
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
 
     Ok(file)
+
 }
 
 fn try_flock(f: &File) -> bool {
