@@ -1,21 +1,18 @@
 //! Every file the app reads or writes, gathered in one place so tests can point them at a temp dir.
 
 use std::env;
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
-    /// ~/.config/pen-touch/config.toml  - the persistent on/off state and settings
     pub config_file: PathBuf,
-    /// $XDG_RUNTIME_DIR/pen-touch/status.json - what the background service is doing right now
     pub status_file: PathBuf,
-    /// $XDG_RUNTIME_DIR/pen-touch/daemon.lock - held by the running service (single instance)
     pub lock_file: PathBuf,
-    /// ~/.config/autostart/pen-touch.desktop - starts the service at login
     pub autostart_file: PathBuf,
-    /// ~/.local/share/applications/pen-touch.desktop - the application-menu entry
     pub menu_file: PathBuf,
-    /// ~/.local/share/icons/hicolor/256x256/apps/pen-touch.png
     pub icon_file: PathBuf,
 }
 
@@ -30,7 +27,12 @@ impl Paths {
         let data_home = non_empty("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
         let runtime = non_empty("XDG_RUNTIME_DIR")
             .map(|p| p.join("pen-touch"))
-            .unwrap_or_else(|| PathBuf::from(format!("/tmp/pen-touch-{}", unsafe { libc::getuid() })));
+            .unwrap_or_else(|| {
+                PathBuf::from(format!("/tmp/pen-touch-{}", unsafe {
+                    libc::getuid()
+                }))
+            });
+
         Paths {
             config_file: config_home.join("pen-touch/config.toml"),
             status_file: runtime.join("status.json"),
@@ -39,6 +41,57 @@ impl Paths {
             menu_file: data_home.join("applications/pen-touch.desktop"),
             icon_file: data_home.join("icons/hicolor/256x256/apps/pen-touch.png"),
         }
+    }
+
+    /// Creates and validates the private runtime directory.
+    pub fn prepare_runtime_dir(&self) -> io::Result<()> {
+        let dir = self.status_file.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid runtime directory")
+        })?;
+
+        let parent = dir.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid runtime parent directory")
+        })?;
+
+        // The parent must already exist. This avoids creating arbitrary directory
+        // hierarchies with permissions we cannot guarantee.
+        let parent_meta = fs::symlink_metadata(parent)?;
+
+        if !parent_meta.file_type().is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime parent is not a directory",
+            ));
+        }
+
+        // Create the runtime directory with private permissions.
+        match DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+
+        // Reject symbolic links, non-directories and directories owned by another user.
+        let metadata = fs::symlink_metadata(dir)?;
+
+        if !metadata.file_type().is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime path is not a real directory",
+            ));
+        }
+
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Runtime directory belongs to another user",
+            ));
+        }
+
+        // Tighten permissions if the directory already existed.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+
+        Ok(())
     }
 
     /// Everything inside one directory (used by tests).
