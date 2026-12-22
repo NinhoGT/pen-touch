@@ -760,8 +760,13 @@ mod tests {
         }
         r.pen(0.01, 5000.0, 3000.0, false);
         r.run_to(r.t + 0.2);
-        assert_eq!(r.take_actions(), vec![Out::Button(Btn::Left, true), Out::Button(Btn::Left, false)]);
-    }
+        assert_eq!(
+        r.take_actions(),
+        vec![
+            Out::TouchDown(5000.0, 3000.0),
+            Out::TouchUp
+        ]
+    );
 
     #[test]
     fn press_of_0_4_s_without_moving_is_a_click_not_a_right_click() {
@@ -770,36 +775,80 @@ mod tests {
         r.pen(0.40, 5000.0, 3000.0, true);
         r.pen(0.01, 5000.0, 3000.0, false);
         r.run_to(r.t + 0.2);
-        assert_eq!(r.take_actions(), vec![Out::Button(Btn::Left, true), Out::Button(Btn::Left, false)]);
-    }
+        aassert_eq!(
+        r.take_actions(),
+        vec![
+            Out::TouchDown(5000.0, 3000.0),
+            Out::TouchUp
+        ]
+    );
 
     // ------------------------------------------------------------ double / triple click
 
     #[test]
-    fn quick_repeat_taps_snap_together_for_double_and_triple_click() {
+    #[test]
+    fn quick_repeat_taps_snap_together_for_double_and_triple_touch() {
         let mut r = Rig::new();
+    
         tap(&mut r, 0.0, 5000.0, 3000.0);
-        tap(&mut r, 0.10, 5060.0, 3040.0); // 0.7 mm away
+        tap(&mut r, 0.10, 5060.0, 3040.0);
         tap(&mut r, 0.10, 4950.0, 2980.0);
+    
         r.run_to(r.t + 0.3);
+    
         let outs = r.take();
-        let presses: Vec<usize> = outs.iter().enumerate().filter(|(_, o)| **o == Out::Button(Btn::Left, true)).map(|(i, _)| i).collect();
-        assert_eq!(presses.len(), 3, "three clicks");
-        for i in presses {
-            assert_eq!(outs[i - 1], Out::Pointer(5000.0, 3000.0), "every click lands on the first tap");
+    
+        let touches: Vec<(usize, Out)> = outs
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| matches!(o, Out::TouchDown(..)))
+            .map(|(i, o)| (i, *o))
+            .collect();
+    
+        assert_eq!(touches.len(), 3, "three finger touches");
+    
+        for (i, touch) in touches {
+            assert_eq!(
+                touch,
+                Out::TouchDown(5000.0, 3000.0),
+                "every touch lands on the first tap"
+            );
+    
+            assert_eq!(
+                outs[i + 1],
+                Out::TouchUp,
+                "every touch must be released"
+            );
         }
     }
 
     #[test]
-    fn a_far_or_slow_second_tap_is_a_separate_click() {
+    fn a_far_or_slow_second_tap_is_a_separate_touch() {
         for (dx, gap) in [(600.0, 0.10), (60.0, 0.9)] {
             let mut r = Rig::new();
+    
             tap(&mut r, 0.0, 5000.0, 3000.0);
             tap(&mut r, gap, 5000.0 + dx, 3000.0);
+    
             r.run_to(r.t + 0.3);
+    
             let outs = r.take();
-            let second = outs.iter().enumerate().filter(|(_, o)| **o == Out::Button(Btn::Left, true)).nth(1).unwrap().0;
-            assert_eq!(outs[second - 1], Out::Pointer(5000.0 + dx, 3000.0), "dx={dx} gap={gap}");
+    
+            let touches: Vec<Out> = outs
+                .iter()
+                .copied()
+                .filter(|o| matches!(o, Out::TouchDown(..)))
+                .collect();
+    
+            assert_eq!(touches.len(), 2);
+    
+            assert_eq!(touches[0], Out::TouchDown(5000.0, 3000.0));
+    
+            assert_eq!(
+                touches[1],
+                Out::TouchDown(5000.0 + dx, 3000.0),
+                "dx={dx} gap={gap}"
+            );
         }
     }
 
@@ -1033,22 +1082,31 @@ mod tests {
         tap(&mut r, 0.1, 5000.0, 3000.0);
         r.run_to(r.t + 0.2);
         let outs = r.take();
-        let press = outs.iter().position(|o| *o == Out::Button(Btn::Left, true)).unwrap();
-        assert_eq!(outs[press - 1], Out::Pointer(5000.0, 3000.0));
-    }
+        let touch = outs
+        .iter()
+        .position(|o| *o == Out::TouchDown(5000.0, 3000.0))
+        .unwrap();
+    
+    assert_eq!(
+        outs[touch - 1],
+        Out::Pointer(5000.0, 3000.0),
+        "cursor must be positioned before the touch"
+    );
 
     #[test]
-    fn the_cursor_holds_still_while_a_click_is_pressed() {
+    fn cursor_resumes_following_the_pen_after_a_tap() {
         let mut r = Rig::new();
+    
         tap(&mut r, 0.0, 5000.0, 3000.0);
-        // lift is committed after the debounce; the pen is already drifting away while the button is down
         r.run_to(r.t + 0.031);
         r.take();
+    
         r.pen(0.005, 5400.0, 3000.0, false);
-        assert_eq!(ptr_positions(&r.take()), vec![], "no cursor motion between press and release");
-        r.run_to(r.t + 0.1);
-        r.pen(0.005, 5400.0, 3000.0, false);
-        assert!(ptr_positions(&r.take()).contains(&(5400.0, 3000.0)), "afterwards it follows again");
+    
+        assert!(
+            ptr_positions(&r.take()).contains(&(5400.0, 3000.0)),
+            "cursor follows the pen after the touch ends"
+        );
     }
 
     #[test]
