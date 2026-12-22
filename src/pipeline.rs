@@ -368,13 +368,16 @@ pub mod tests {
     }
 
     #[test]
-    fn a_tap_is_a_left_click_at_the_scaled_position_with_no_touch_events() {
+    fn a_tap_is_a_touch_at_the_scaled_position()() {
         let mut p = Pipeline::new(FakeSink::default(), geom(), settings());
         report(&mut p, 0.0, &[Raw::Key(PEN, 1), Raw::Abs(ABS_X, 7600), Raw::Abs(ABS_Y, 4750)]);
         report(&mut p, 0.01, &[Raw::Key(BTN_TOUCH, 1)]);
         report(&mut p, 0.08, &[Raw::Key(BTN_TOUCH, 0)]);
         run_to(&mut p, 0.5);
-        assert_eq!(actions(&p), vec![Cmd::Btn(Btn::Left, true), Cmd::Btn(Btn::Left, false)]);
+        assert_eq!(actions(&p), vec![
+        Cmd::Down(16384, 16384),
+        Cmd::Up
+    ]
         let press = p.sink().cmds.iter().position(|c| *c == Cmd::Btn(Btn::Left, true)).unwrap();
         assert_eq!(p.sink().cmds[press - 1], Cmd::Ptr(16384, 16384));
     }
@@ -436,7 +439,7 @@ pub mod tests {
         report(&mut p, 0.1, &[Raw::Abs(ABS_X, 5000), Raw::Abs(ABS_Y, 3000), Raw::Key(BTN_TOUCH, 1)]);
         report(&mut p, 0.2, &[Raw::Key(BTN_TOUCH, 0)]);
         run_to(&mut p, 0.9);
-        let press = p.sink().cmds.iter().position(|c| *c == Cmd::Btn(Btn::Left, true)).unwrap();
+        let press = p.sink().cmds.iter().position(|c| *c == Cmd::Down(16384, 16384)).unwrap();
         let want = ((5000.0f64 / 15200.0 * OUT_MAX as f64).round() as i32, (3000.0f64 / 9500.0 * OUT_MAX as f64).round() as i32);
         assert_eq!(p.sink().cmds[press - 1], Cmd::Ptr(want.0, want.1));
     }
@@ -472,7 +475,10 @@ pub mod tests {
         report(&mut p, 0.0, &[Raw::Key(RUBBER, 1), Raw::Abs(ABS_X, 1000), Raw::Abs(ABS_Y, 1000), Raw::Key(BTN_TOUCH, 1)]);
         report(&mut p, 0.08, &[Raw::Key(BTN_TOUCH, 0), Raw::Key(RUBBER, 0)]);
         run_to(&mut p, 0.5);
-        assert_eq!(actions(&p), vec![Cmd::Btn(Btn::Left, true), Cmd::Btn(Btn::Left, false)]);
+        assert_eq!(actions(&p), vec![
+        Cmd::Down(2156, 3449),
+        Cmd::Up
+    ]
     }
 
     #[test]
