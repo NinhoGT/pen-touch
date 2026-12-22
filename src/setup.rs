@@ -197,7 +197,7 @@ pub fn setup_script() -> String {
          {UDEV_RULES}PEN_TOUCH_EOF\n\
          mkdir -p /etc/modules-load.d\n\
          echo uinput > /etc/modules-load.d/pen-touch.conf\n\
-         modprobe uinput || true\n\
+         modprobe uinput\n\
          udevadm control --reload-rules\n\
          udevadm trigger --subsystem-match=input --subsystem-match=misc\n"
     )
