@@ -243,8 +243,13 @@ mod tests {
         let c = clock.clone();
         let end = session(&mut pen, &mut pipe, &stop, &move || c.get()).unwrap();
         assert_eq!(end, End::Disconnected);
-        assert_eq!(actions(&pipe), vec![Cmd::Btn(Btn::Left, true), Cmd::Btn(Btn::Left, false)], "click after the lift debounce, released by its own timer");
-        let press = pipe.sink().cmds.iter().position(|c| *c == Cmd::Btn(Btn::Left, true)).unwrap();
+        assert_eq!(
+        actions(&pipe),
+        vec![
+            Cmd::Down(16384, 16384),
+            Cmd::Up
+            ], "click after the lift debounce, released by its own timer");
+        let press = pipe.sink().cmds.iter().position(|c| *c == Cmd::Down(16384, 16384)).unwrap();
         assert_eq!(pipe.sink().cmds[press - 1], Cmd::Ptr(16384, 16384), "pointer exactly at the tap");
     }
 
