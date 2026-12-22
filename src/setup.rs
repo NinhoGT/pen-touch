@@ -238,17 +238,44 @@ pub fn run_setup_as_root() -> Result<(), String> {
 
 /// Ask the desktop for administrator rights (polkit) and run the script. One password prompt, once.
 pub fn run_setup_with_pkexec() -> Result<(), String> {
-    let out = Command::new("pkexec").arg("sh").arg("-c").arg(setup_script()).output().map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            "pkexec is not installed. Use the terminal command shown below instead.".to_string()
-        } else {
-            e.to_string()
-        }
-    })?;
+    let mut child = Command::new("pkexec")
+        .arg("sh")
+        .arg("-s")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                "pkexec is not installed. Use the terminal command shown below instead.".to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+
+    let script = setup_script();
+
+    let write_result = child
+        .stdin
+        .take()
+        .expect("stdin was not configured")
+        .write_all(script.as_bytes());
+
+    if let Err(e) = write_result {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.to_string());
+    }
+
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+
     match out.status.code() {
         Some(0) => Ok(()),
         Some(126) | Some(127) => Err("Authorisation was cancelled or refused.".to_string()),
-        _ => Err(format!("Setup failed: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        _ => Err(format!(
+            "Setup failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
     }
 }
 
