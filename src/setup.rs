@@ -11,6 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::fs::OpenOptions;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The icon, embedded so the AppImage is one self-contained file.
 pub const ICON_PNG: &[u8] = include_bytes!("../packaging/pen-touch-256.png");
@@ -114,13 +119,64 @@ pub fn menu_entry(exe: &Path) -> String {
 }
 
 fn write_if_changed(path: &Path, content: &[u8]) -> io::Result<()> {
-    if fs::read(path).ok().as_deref() == Some(content) {
-        return Ok(());
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        if !metadata.file_type().is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Integration path is not a regular file",
+            ));
+        }
+
+        let mut existing = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)?;
+
+        if existing.metadata()?.file_type().is_file() {
+            let mut current = Vec::new();
+            use std::io::Read;
+            existing.read_to_end(&mut current)?;
+
+            if current == content {
+                return Ok(());
+            }
+        }
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+
+    let dir = path.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "Invalid integration path")
+    })?;
+
+    fs::create_dir_all(dir)?;
+
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_extension(format!(
+        "tmp.{}.{}",
+        std::process::id(),
+        counter
+    ));
+
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp)?;
+
+        use std::io::Write;
+        file.write_all(content)?;
+        file.sync_all()?;
+
+        fs::rename(&temp, path)?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
     }
-    fs::write(path, content)
+
+    result
 }
 
 /// Keep the menu entry, icon and login autostart pointing at the file we are running from
