@@ -65,6 +65,29 @@ pub fn stamp(paths: &Paths) -> Option<(SystemTime, u64)> {
     Some((m.modified().ok()?, m.len()))
 }
 
+fn backup_corrupt_config(path: &std::path::Path) -> io::Result<()> {
+    let base = path.with_extension("toml.bad");
+
+    for i in 0u64.. {
+        let backup = if i == 0 {
+            base.clone()
+        } else {
+            base.with_extension(format!("bad.{i}"))
+        };
+
+        match fs::hard_link(path, &backup) {
+            Ok(()) => {
+                fs::remove_file(path)?;
+                return Ok(());
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+
+    unreachable!()
+}
+
 impl Config {
     /// Read the config; a missing or unreadable file gives the defaults.
     /// A corrupt file is moved aside (config.toml.bad) rather than silently overwritten.
@@ -98,12 +121,9 @@ pub fn load(paths: &Paths) -> Config {
             c
         }
         Err(_) => {
-            let _ = fs::rename(
-                &paths.config_file,
-                paths.config_file.with_extension("toml.bad"),
-            );
-            Config::default()
-        }
+    let _ = backup_corrupt_config(&paths.config_file);
+    Config::default()
+    }
     }
 }
 
