@@ -4,8 +4,8 @@
 //!
 //! | what you do                          | what the apps get                                        |
 //! |--------------------------------------|----------------------------------------------------------|
-//! | tap                                  | a left click                                             |
-//! | tap-tap / tap-tap-tap                | double / triple click (select word / line, open file)    |
+//! | tap                                  | a finger touch                                           |
+//! | tap-tap / tap-tap-tap                | double  finger touch/ triple click (select word / line, open file)    |
 //! | drag straight away                   | scroll (native touch scroll, or mouse wheel)             |
 //! | hold, then drag                      | a REAL mouse drag: select text, rubber-band files, drag & drop |
 //! | hold still                           | right click                                              |
@@ -615,10 +615,12 @@ impl Gestures {
         self.hold_at = None;
         self.long_at = None;
         match st {
-            St::Pending | St::Hold => {
-                if lift - self.t_contact >= self.p.min_tap {
-                    self.click(now, out);
-                }
+            if lift - self.t_contact >= self.p.min_tap {
+                let a = self.anchor;
+                self.point(a, out);
+                out.push(Out::TouchDown(a.0, a.1));
+                out.push(Out::TouchUp);
+                self.last_tap = Some((now, a.0, a.1));
             }
             St::Scroll => {
                 if self.touch_down {
@@ -715,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_is_one_left_click_at_the_touch_point_and_sends_no_touch() {
+    fn a_tap_is_one_finger_click_at_the_touch_point() {
         let mut r = Rig::new();
         r.pen(0.0, 5000.0, 3000.0, false); // hovering
         r.take();
@@ -723,10 +725,13 @@ mod tests {
         r.run_to(r.t + 0.2);
         let outs = r.take();
         let acts: Vec<Out> = outs.iter().copied().filter(|o| !matches!(o, Out::Pointer(..))).collect();
-        assert_eq!(acts, vec![Out::Button(Btn::Left, true), Out::Button(Btn::Left, false)]);
-        // the cursor was exactly at the tap point when the button went down
-        let down_idx = outs.iter().position(|o| *o == Out::Button(Btn::Left, true)).unwrap();
-        assert_eq!(outs[down_idx - 1], Out::Pointer(5003.0, 3000.0));
+        assert_eq!(
+        acts,
+        vec![
+            Out::TouchDown(5003.0, 3000.0),
+            Out::TouchUp
+        ]
+    );
     }
 
     #[test]
