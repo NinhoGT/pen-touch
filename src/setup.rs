@@ -411,4 +411,32 @@ mod tests {
         let c = manual_command(Path::new("/home/me/My Apps/PenTouch.AppImage"));
         assert_eq!(c, "sudo \"/home/me/My Apps/PenTouch.AppImage\" --setup-permissions");
     }
+
+    #[test]
+    fn integration_write_rejects_symlinks() {
+        let dir = env::temp_dir().join(format!(
+            "pen-touch-symlink-test-{}",
+            std::process::id()
+        ));
+    
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+    
+        let target = dir.join("target.txt");
+        let link = dir.join("link.txt");
+    
+        fs::write(&target, "original").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+    
+        let result = write_if_changed(&link, b"modified");
+    
+        assert_eq!(
+            result.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    
+        assert_eq!(fs::read_to_string(&target).unwrap(), "original");
+    
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
