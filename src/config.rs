@@ -90,42 +90,40 @@ fn backup_corrupt_config(path: &std::path::Path) -> io::Result<()> {
 
 impl Config {
     /// Read the config; a missing or unreadable file gives the defaults.
-    /// A corrupt file is moved aside (config.toml.bad) rather than silently overwritten.
-    /// Read the config; a missing or unreadable file gives the defaults.
-/// A corrupt file is moved aside (config.toml.bad) rather than silently overwritten.
-pub fn load(paths: &Paths) -> Config {
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(&paths.config_file)
-    {
-        Ok(file) => file,
-        Err(_) => return Config::default(),
-    };
+    /// A corrupt file is moved aside rather than silently overwritten.
+    pub fn load(paths: &Paths) -> Config {
+        let mut file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .open(&paths.config_file)
+        {
+            Ok(file) => file,
+            Err(_) => return Config::default(),
+        };
 
-    // Only accept regular files.
-    match file.metadata() {
-        Ok(metadata) if metadata.file_type().is_file() => {}
-        _ => return Config::default(),
-    }
-
-    let mut text = String::new();
-
-    if file.read_to_string(&mut text).is_err() {
-        return Config::default();
-    }
-
-    match toml::from_str::<Config>(&text) {
-        Ok(mut c) => {
-            c.sanitize();
-            c
+        // Only accept regular files.
+        match file.metadata() {
+            Ok(metadata) if metadata.file_type().is_file() => {}
+            _ => return Config::default(),
         }
-        Err(_) => {
-    let _ = backup_corrupt_config(&paths.config_file);
-    Config::default()
+
+        let mut text = String::new();
+
+        if file.read_to_string(&mut text).is_err() {
+            return Config::default();
+        }
+
+        match toml::from_str::<Config>(&text) {
+            Ok(mut c) => {
+                c.sanitize();
+                c
+            }
+            Err(_) => {
+                let _ = backup_corrupt_config(&paths.config_file);
+                Config::default()
+            }
+        }
     }
-    }
-}
 
        /// Atomic save with private permissions and a unique temporary file.
     pub fn save(&self, paths: &Paths) -> io::Result<()> {
