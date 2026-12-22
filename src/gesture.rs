@@ -776,7 +776,7 @@ mod tests {
         r.pen(0.40, 5000.0, 3000.0, true);
         r.pen(0.01, 5000.0, 3000.0, false);
         r.run_to(r.t + 0.2);
-        aassert_eq!(
+        assert_eq!(
         r.take_actions(),
         vec![
             Out::TouchDown(5000.0, 3000.0),
