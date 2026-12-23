@@ -2,7 +2,8 @@
 //! background service (which keeps running after the window closes) does the work.
 
 use crate::clickmode::{self, Desktop, RealRunner, Runner};
-use crate::config::{self, Config, ScrollMethod};
+use crate::button;
+use crate::config::{self, Config, Mode, ScrollMethod};
 use std::time::SystemTime;
 use crate::paths::Paths;
 use crate::setup::{self, Perms, TabletAccess, UinputAccess};
@@ -18,6 +19,8 @@ use std::time::{Duration, Instant};
 pub enum View {
     ServiceDown,
     Off,
+    /// Switched on, but in pen mode.
+    PenMode,
     /// The switch was just flipped and the service has not caught up yet.
     Applying,
     Waiting,
@@ -61,6 +64,7 @@ pub struct App {
     single_click: Option<bool>,
     fixing: Option<Receiver<Result<(), String>>>,
     spawn_service: bool,
+    button_denied: bool,
 }
 
 impl App {
@@ -94,6 +98,7 @@ impl App {
             single_click: None,
             fixing: None,
             spawn_service,
+            button_denied: spawn_service && button::denied(),
         };
         if spawn_service {
             app.single_click = clickmode::read_single_click(&RealRunner, app.desktop);
@@ -114,7 +119,11 @@ impl App {
     }
 
     pub fn view(&self) -> View {
-        view_of(self.alive, self.cfg.enabled, self.status.as_ref())
+        let st = self.status.as_ref();
+        if self.alive && self.cfg.enabled && self.cfg.mode == Mode::Pen && st.is_some_and(|s| s.state == State::Off) {
+            return View::PenMode;
+        }
+        view_of(self.alive, self.cfg.enabled, st)
     }
 
     fn poll(&mut self, force: bool) {
@@ -140,6 +149,7 @@ impl App {
         if self.last_perms.elapsed() > Duration::from_secs(2) {
             self.last_perms = Instant::now();
             self.perms = setup::check_permissions();
+            self.button_denied = self.spawn_service && button::denied();
         }
         if let Some(rx) = &self.fixing {
             match rx.try_recv() {
@@ -207,9 +217,22 @@ impl App {
                     }
                     ui.add_space(10.0);
 
+                    let mut mode = self.cfg.mode;
+                    ui.columns(3, |col| {
+                        col[0].vertical_centered(|ui| ui.selectable_value(&mut mode, Mode::Touch, "Touch"));
+                        col[1].vertical_centered(|ui| ui.selectable_value(&mut mode, Mode::Hybrid, "Hybrid"));
+                        col[2].vertical_centered(|ui| ui.selectable_value(&mut mode, Mode::Pen, "Pen (draw)"));
+                    });
+                    if mode != self.cfg.mode {
+                        self.cfg.mode = mode;
+                        self.save();
+                    }
+                    ui.add_space(10.0);
+
                     let (colour, text) = match view {
                         View::ServiceDown => (AMBER, "Starting the background service...".to_string()),
                         View::Off => (GREY, "Off - the tablet works normally".to_string()),
+                        View::PenMode => (GREEN, "On - pen mode, ready to draw".to_string()),
                         View::Applying => (AMBER, "Applying...".to_string()),
                         View::Waiting => (AMBER, "On - plug in or wake the tablet".to_string()),
                         View::Active => (
@@ -249,6 +272,7 @@ impl App {
                 ui.separator();
                 ui.add_space(4.0);
                 for line in [
+                    "Touch mode: the pen is one finger. The list below is Hybrid mode.",
                     "Tap = click      Double-tap = select a word / open",
                     "Triple-tap = select a line      Pen buttons = right / middle click",
                     "Drag = scroll      Hold still = right-click",
@@ -305,9 +329,16 @@ impl App {
         let mut want_single_click: Option<bool> = None;
         egui::CollapsingHeader::new(RichText::new("Options").strong()).default_open(true).show(ui, |ui| {
             ui.checkbox(&mut self.cfg.start_at_login, "Start automatically when I log in");
-            ui.checkbox(&mut self.cfg.show_cursor, "Cursor follows the pen");
+            ui.checkbox(&mut self.cfg.show_cursor, "Cursor follows the pen (Hybrid)");
+            ui.checkbox(&mut self.cfg.button_switches_mode, "PN557W top button switches mode");
+            if self.button_denied && self.cfg.button_switches_mode {
+                ui.label(RichText::new("The button needs the one-time setup again.").small().color(AMBER));
+                if ui.add_enabled(self.fixing.is_none(), egui::Button::new("Allow the button")).clicked() {
+                    self.start_fix();
+                }
+            }
             ui.horizontal(|ui| {
-                ui.label("Scrolling");
+                ui.label("Hybrid scrolling");
                 let name = |m: ScrollMethod| match m {
                     ScrollMethod::Wheel => "Mouse wheel (works in every app)",
                     ScrollMethod::Touch => "Touch (native; not for Dolphin)",

@@ -243,6 +243,8 @@ pub const UDEV_RULES: &str = "\
 KERNEL==\"uinput\", SUBSYSTEM==\"misc\", OPTIONS+=\"static_node=uinput\", TAG+=\"uaccess\"
 # ...and read pen tablets.
 SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_TABLET}==\"1\", TAG+=\"uaccess\"
+# ...and the top (Bluetooth) button of the Dell PN557W, which switches modes.
+SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{name}==\"*PN557W*\", TAG+=\"uaccess\"
 ";
 
 /// Shell script (run as root) that grants the permissions. Idempotent.

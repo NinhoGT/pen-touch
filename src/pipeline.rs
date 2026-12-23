@@ -45,6 +45,8 @@ pub struct Settings {
     /// Scroll with the mouse wheel instead of a native touch contact.
     pub scroll_wheel: bool,
     pub scroll_speed: f64,
+    /// The pen is one finger and nothing else: no mouse, no wheel, no gesture engine.
+    pub pure_touch: bool,
 }
 
 impl Settings {
@@ -56,6 +58,7 @@ impl Settings {
             cursor_area: c.cursor_area,
             scroll_wheel: c.scroll_method == crate::config::ScrollMethod::Wheel,
             scroll_speed: c.scroll_speed,
+            pure_touch: c.mode == crate::config::Mode::Touch,
         }
     }
 }
@@ -149,6 +152,8 @@ pub struct Pipeline<S: Sink> {
     touch: bool,
     tool: Option<u16>,
     outs: Vec<Out>,
+    /// Pure touch only: where the finger landed, and whether it has started moving.
+    finger: Option<(i32, i32, bool)>,
 }
 
 impl<S: Sink> Pipeline<S> {
@@ -166,7 +171,7 @@ impl<S: Sink> Pipeline<S> {
             x_range: (geom.x_max - geom.x_min).max(1) as f64,
             y_range: (geom.y_max - geom.y_min).max(1) as f64,
         };
-        Pipeline { sink, gest: Gestures::new(params, g), geom, settings, x: geom.x_min, y: geom.y_min, touch: false, tool: None, outs: Vec::new() }
+        Pipeline { sink, gest: Gestures::new(params, g), geom, settings, x: geom.x_min, y: geom.y_min, touch: false, tool: None, outs: Vec::new(), finger: None }
     }
 
     #[cfg(test)]
@@ -196,8 +201,38 @@ impl<S: Sink> Pipeline<S> {
         ((cx * OUT_MAX as f64).round() as i32, (cy * OUT_MAX as f64).round() as i32)
     }
 
+    /// One report in pure touch: down, move and up, exactly as a finger would.
+    fn finger_report(&mut self) -> io::Result<()> {
+        let contact = self.touch && self.tool.is_some();
+        let (x, y) = self.touch_xy(self.x as f64, self.y as f64);
+        match self.finger {
+            None if contact => {
+                self.finger = Some((self.x, self.y, false));
+                self.sink.touch_down(x, y)
+            }
+            Some(_) if !contact => {
+                self.finger = None;
+                self.sink.touch_up()
+            }
+            Some((x0, y0, moving)) => {
+                // Hand tremor must not turn a tap or a long press into a drag.
+                let mm = ((self.x - x0) as f64 / self.geom.upm_x).hypot((self.y - y0) as f64 / self.geom.upm_y);
+                if moving || mm > self.settings.tolerance_mm {
+                    self.finger = Some((x0, y0, true));
+                    self.sink.touch_move(x, y)
+                } else {
+                    Ok(())
+                }
+            }
+            None => Ok(()),
+        }
+    }
+
     pub fn feed(&mut self, ev: Raw, now: f64) -> io::Result<()> {
         match ev {
+            // A finger has no side buttons.
+            Raw::Key(BTN_STYLUS | BTN_STYLUS2, _) if self.settings.pure_touch => {}
+            Raw::Syn if self.settings.pure_touch => self.finger_report()?,
             Raw::Abs(ABS_X, v) => self.x = v,
             Raw::Abs(ABS_Y, v) => self.y = v,
             Raw::Key(BTN_TOUCH, v) => self.touch = v != 0,
@@ -238,6 +273,9 @@ impl<S: Sink> Pipeline<S> {
 
     /// Release every finger and button that is still down.
     pub fn shutdown(&mut self) -> io::Result<()> {
+        if self.finger.take().is_some() {
+            self.sink.touch_up()?;
+        }
         self.gest.reset(&mut self.outs);
         self.apply()
     }
@@ -328,6 +366,7 @@ pub mod tests {
             show_cursor: true,
             cursor_area: [0.0, 0.0, 1.0, 1.0],
             scroll_wheel: false,
+            pure_touch: false,
             scroll_speed: 20.0,
         }
     }
@@ -550,5 +589,29 @@ pub mod tests {
         assert_eq!(pos, 250, "same magnitude in the other direction");
         let e = WheelAcc::default().push(130.0, 0.0);
         assert_eq!((e.hires_h, e.ticks_h), (130, 1));
+    }
+
+    #[test]
+    fn pure_touch_is_one_finger_and_never_a_mouse() {
+        let s = Settings { pure_touch: true, ..settings() };
+        let mut p = Pipeline::new(FakeSink::default(), geom(), s);
+        let mut t = 0.0;
+        let mut send = |p: &mut Pipeline<FakeSink>, ev| {
+            t += 0.5; // long enough for any hold gesture, if one were running
+            p.feed(ev, t).unwrap();
+            p.tick(t).unwrap();
+        };
+        for ev in [Raw::Key(0x140, 1), Raw::Abs(ABS_X, 1000), Raw::Abs(ABS_Y, 1000), Raw::Syn] {
+            send(&mut p, ev);
+        }
+        assert!(p.sink().cmds.is_empty(), "hovering does nothing");
+        for ev in [Raw::Key(BTN_TOUCH, 1), Raw::Syn, Raw::Abs(ABS_X, 1050), Raw::Syn, Raw::Key(BTN_STYLUS, 1), Raw::Syn] {
+            send(&mut p, ev);
+        }
+        assert_eq!(p.sink().cmds.len(), 1, "tremor and side buttons are ignored");
+        for ev in [Raw::Abs(ABS_X, 3000), Raw::Syn, Raw::Key(BTN_TOUCH, 0), Raw::Syn] {
+            send(&mut p, ev);
+        }
+        assert!(matches!(p.sink().cmds[..], [Cmd::Down(..), Cmd::Move(..), Cmd::Up]));
     }
 }

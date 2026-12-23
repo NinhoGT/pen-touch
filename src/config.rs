@@ -23,16 +23,44 @@ pub enum ScrollMethod {
     Touch,
 }
 
+/// What the pen does while the switch is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Gestures: the pen behaves like a finger (tap, scroll, hold to select).
+    Touch,
+    /// Like touch (tap, drag to scroll), plus hold-then-drag as a real pen drag to select and move.
+    Hybrid,
+    /// The device is left alone, so drawing programs get the real pen, with pressure.
+    Pen,
+}
+
+impl Mode {
+    /// The mode the top button goes to next.
+    pub fn next(self) -> Mode {
+        match self {
+            Mode::Touch => Mode::Hybrid,
+            Mode::Hybrid => Mode::Pen,
+            Mode::Pen => Mode::Touch,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// The big switch. Stays as you left it across logouts and reboots.
     pub enabled: bool,
+    /// Touch, hybrid or plain pen.
+    pub mode: Mode,
+    /// The PN557W top (Bluetooth) button cycles through the modes.
+    pub button_switches_mode: bool,
     /// Start the background service automatically when you log in.
     pub start_at_login: bool,
     /// The mouse cursor follows the pen while hovering (and while touch-scrolling).
     pub show_cursor: bool,
-    /// Touch (native, default) or Wheel (fallback for apps that ignore touch scrolling).
+    /// Hybrid mode. Touch (native, default) or Wheel (for apps that ignore touch scrolling).
+    #[serde(rename = "hybrid_scroll")]
     pub scroll_method: ScrollMethod,
     /// Wheel method only: wheel notches for a drag across the full tablet height.
     pub scroll_speed: f64,
@@ -48,9 +76,11 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             enabled: false,
+            mode: Mode::Touch,
+            button_switches_mode: true,
             start_at_login: true,
             show_cursor: true,
-            scroll_method: ScrollMethod::Wheel,
+            scroll_method: ScrollMethod::Touch,
             scroll_speed: 20.0,
             tap_tolerance_mm: 2.0,
             rotation: 0,
@@ -229,10 +259,12 @@ mod tests {
         let p = tmp("roundtrip");
         let mut c = Config::default();
         c.enabled = true;
+        c.mode = Mode::Pen;
+        c.button_switches_mode = false;
         c.rotation = 180;
         c.tap_tolerance_mm = 3.5;
         c.show_cursor = false;
-        c.scroll_method = ScrollMethod::Touch;
+        c.scroll_method = ScrollMethod::Wheel;
         c.scroll_speed = 35.0;
         c.save(&p).unwrap();
         // "restart": a brand-new load sees exactly what was saved
@@ -250,7 +282,7 @@ mod tests {
         fs::write(&p.config_file, "enabled = true\n").unwrap();
         let c = Config::load(&p);
         assert!(c.enabled && c.show_cursor && c.tap_tolerance_mm == 2.0);
-        assert_eq!(c.scroll_method, ScrollMethod::Wheel, "wheel scrolling is the default: it works in every app");
+        assert_eq!(c.scroll_method, ScrollMethod::Touch, "hybrid scrolls like touch by default");
     }
 
     #[test]
@@ -276,5 +308,12 @@ mod tests {
         fs::write(&p.config_file, "this is [not toml").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         assert!(p.config_file.with_extension("toml.bad").exists());
+    }
+
+    #[test]
+    fn the_button_cycles_through_all_three_modes() {
+        assert_eq!(Mode::Touch.next(), Mode::Hybrid);
+        assert_eq!(Mode::Hybrid.next(), Mode::Pen);
+        assert_eq!(Mode::Pen.next(), Mode::Touch);
     }
 }

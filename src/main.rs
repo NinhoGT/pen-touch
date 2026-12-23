@@ -7,6 +7,7 @@
 //!   pen-touch --install           (re)create the menu entry and login autostart
 //!   pen-touch --setup-permissions one-time udev rule + uinput setup (asks for admin rights)
 
+mod button;
 mod clickmode;
 mod config;
 mod daemon;
@@ -21,7 +22,7 @@ mod status;
 #[cfg(feature = "gui")]
 mod gui;
 
-use config::Config;
+use config::{Config, Mode};
 use paths::Paths;
 use std::process::exit;
 
@@ -32,6 +33,7 @@ USAGE:
     pen-touch                      open the window
     pen-touch on | off | toggle    flip the saved switch (survives reboots)
     pen-touch status               show what the background service is doing
+    pen-touch mode touch|hybrid|pen|next  how the pen behaves
     pen-touch single-click on|off  turn your desktop's single-click-to-open setting on or off
     pen-touch --daemon             run the background service (normally started at login)
     pen-touch --install            (re)create the menu entry and login autostart
@@ -52,6 +54,26 @@ fn set_enabled(paths: &Paths, on: bool) -> i32 {
         return 1;
     }
     println!("Pen Touch is now {}.", if on { "ON" } else { "OFF" });
+    0
+}
+
+fn set_mode(paths: &Paths, arg: Option<&str>) -> i32 {
+    let mut cfg = Config::load(paths);
+    cfg.mode = match arg {
+        Some("touch") => Mode::Touch,
+        Some("hybrid") => Mode::Hybrid,
+        Some("pen") => Mode::Pen,
+        Some("next") => cfg.mode.next(),
+        _ => {
+            eprintln!("pen-touch: mode wants 'touch', 'hybrid', 'pen' or 'next'");
+            return 2;
+        }
+    };
+    if let Err(e) = cfg.save(paths) {
+        eprintln!("pen-touch: cannot save settings: {e}");
+        return 1;
+    }
+    println!("Mode: {:?}.", cfg.mode);
     0
 }
 
@@ -86,6 +108,7 @@ fn single_click(arg: Option<&str>) -> i32 {
 fn print_status(paths: &Paths) -> i32 {
     let cfg = Config::load(paths);
     println!("switch:  {}", if cfg.enabled { "on" } else { "off" });
+    println!("mode:    {:?}", cfg.mode);
     if status::daemon_alive(paths) {
         match status::Status::read(paths) {
             Some(s) => println!("service: running (pid {}) - {}", s.pid, s.headline()),
@@ -93,6 +116,9 @@ fn print_status(paths: &Paths) -> i32 {
         }
     } else {
         println!("service: not running (it starts when you open the app or log in)");
+    }
+    for line in button::report() {
+        println!("button:  {line}");
     }
     let p = setup::check_permissions();
     println!("uinput:  {:?}   tablet: {:?}", p.uinput, p.tablet);
@@ -112,6 +138,7 @@ fn main() {
             set_enabled(&paths, !now)
         }
         Some("status") => print_status(&paths),
+        Some("mode") => set_mode(&paths, args.get(1).map(String::as_str)),
         Some("single-click") => single_click(args.get(1).map(String::as_str)),
         Some("--install") => {
             let cfg = Config::load(&paths);

@@ -2,8 +2,10 @@
 //! engine running (or stopped) to match - so the switch survives logouts and reboots.
 //! The window is just a remote control for this process.
 
-use crate::config::{self, Config};
+use crate::button::Button;
+use crate::config::{self, Config, Mode};
 use crate::engine::{run_engine, SharedStatus};
+use crate::input;
 use crate::paths::Paths;
 use crate::pipeline::Settings;
 use crate::status::{self, State, Status};
@@ -103,6 +105,21 @@ impl Supervisor {
     }
 }
 
+/// Show the new mode as a desktop notification, if `notify-send` is installed.
+fn notify(mode: Mode) {
+    let text = match mode {
+        Mode::Touch => "Touch mode",
+        Mode::Hybrid => "Hybrid mode",
+        Mode::Pen => "Pen mode",
+    };
+    let child = std::process::Command::new("notify-send").args(["-t", "1500", "Pen Touch", text]).spawn();
+    if let Ok(mut child) = child {
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 /// Run the service until SIGTERM/SIGINT. Returns the process exit code.
 pub fn run(paths: &Paths) -> i32 {
     let Some(_lock) = status::lock_daemon(paths) else {
@@ -118,6 +135,8 @@ pub fn run(paths: &Paths) -> i32 {
     let mut last_written: Option<Status> = None;
     let mut last_write = Instant::now();
     let mut first = true;
+    let mut button = Button::default();
+    let mut active_mode = cfg.mode;
 
     while !STOP.load(Ordering::Relaxed) {
         let now_stamp = config::stamp(paths);
@@ -125,7 +144,27 @@ pub fn run(paths: &Paths) -> i32 {
             cfg_stamp = now_stamp;
             cfg = Config::load(paths);
         }
-        sup.apply(cfg.enabled.then(|| Settings::from_config(&cfg)));
+        if cfg.enabled && cfg.button_switches_mode {
+            if button.pressed() {
+                cfg = Config::load(paths);
+                cfg.mode = cfg.mode.next();
+                if let Err(e) = cfg.save(paths) {
+                    eprintln!("pen-touch: cannot save the mode: {e}");
+                }
+                cfg_stamp = config::stamp(paths);
+            }
+        } else {
+            button.close();
+        }
+        // Change modes only with the pen away, so no touch or button is left stuck.
+        if cfg.mode != active_mode && (!cfg.enabled || !input::pen_in_range()) {
+            active_mode = cfg.mode;
+            if cfg.enabled {
+                notify(active_mode);
+            }
+        }
+        let touching = cfg.enabled && active_mode != Mode::Pen;
+        sup.apply(touching.then(|| Settings::from_config(&Config { mode: active_mode, ..cfg.clone() })));
 
         let snapshot = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if first || last_written.as_ref() != Some(&snapshot) || last_write.elapsed() > Duration::from_secs(2) {

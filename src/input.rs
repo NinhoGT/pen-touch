@@ -77,6 +77,14 @@ pub fn candidates_in(dev_dir: &Path, sys_dir: &Path) -> Vec<Candidate> {
     out
 }
 
+/// Is the pen hovering over or touching the screen right now? Works even while grabbed.
+pub fn pen_in_range() -> bool {
+    let Some(cand) = candidates().into_iter().next() else { return false };
+    let Ok(dev) = Device::open(&cand.path) else { return false };
+    let Ok(keys) = dev.get_key_state() else { return false };
+    TOOL_CODES.iter().any(|&c| keys.contains(KeyCode(c)))
+}
+
 // ---------------------------------------------------------------- the physical pen
 
 pub struct RealPen {

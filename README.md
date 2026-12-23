@@ -9,6 +9,17 @@ Project fully vibe coded, ty.
 * A single **AppImage** that runs on practically any x86-64 distro (needs glibc 2.17+, i.e. anything from the last ~10 years).
 * **No modes.** Want pressure for drawing? Flip the switch off and the tablet is back to normal instantly.
 
+## Three modes
+
+* **Touch** - the pen is one finger on a touch screen and nothing else. Side buttons are ignored.
+* **Hybrid** - tap and drag work like touch; **hold, then drag** is a real pen drag (select, move). The
+  gestures listed below apply to this mode.
+* **Pen** - the tablet is left alone, so drawing programs get the real pen, with pressure.
+
+Switch in the window, with `PenTouch.AppImage mode touch|hybrid|pen|next`, or with the top (Bluetooth) button of a
+Dell PN557W. The change waits until the pen is away from the screen. If you set Pen Touch up before this
+version, run **Allow the button** (or `--setup-permissions`) once.
+
 ## Gestures
 
 | You do                      | You get                                                                 |
