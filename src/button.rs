@@ -93,7 +93,7 @@ impl Button {
     /// Never blocks. True if the button was pressed since the last call.
     pub fn pressed(&mut self) -> bool {
         if self.dev.is_none() {
-            if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_millis(50)) {
                 return false;
             }
             self.last_search = Some(Instant::now());
