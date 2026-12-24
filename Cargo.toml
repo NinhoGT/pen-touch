@@ -12,6 +12,7 @@ gui = ["dep:eframe"]
 
 [dependencies]
 evdev = "0.13"
+udev = "0.9.3"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
