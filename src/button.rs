@@ -222,18 +222,25 @@ impl Button {
     /// Never scans /dev/input repeatedly.
     /// Returns true only when an Add event is followed by the real button key.
     pub fn pressed(&mut self) -> bool {
+        if self.monitor.is_none() {
+            self.monitor = MonitorBuilder::new()
+                .and_then(|m| m.match_subsystem("input"))
+                .and_then(|m| m.listen())
+                .ok();
+        }
+    
         let Some(socket) = self.monitor.as_ref() else {
             return false;
         };
-
+    
         if !wait_readable(socket.as_raw_fd(), CONFIRMATION_WINDOW) {
             return false;
         }
-
+    
         let Some(path) = button_path(socket) else {
             return false;
         };
-
+    
         wait_for_button(&path)
     }
 
