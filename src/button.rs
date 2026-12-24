@@ -1,15 +1,16 @@
 //! The top (Bluetooth) button of the Dell PN557W.
-//! The device appears briefly when the pen connects, so udev is used
-//! to detect its arrival instead of repeatedly scanning /dev/input.
+//! Uses Linux inotify to detect the temporary appearance of its input device.
 
 use crate::input::bit_set;
 use evdev::{Device, EventType as InputEventType, KeyCode};
+use std::ffi::OsStr;
 use std::fs;
-use std::os::fd::AsRawFd;
+use std::mem;
+use std::os::fd::RawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
-use udev::{EventType, MonitorBuilder, MonitorSocket};
 
 const CONFIRMATION_WINDOW: Duration = Duration::from_millis(150);
 const POLL_INTERVAL: Duration = Duration::from_millis(2);
@@ -38,7 +39,9 @@ fn find_all() -> Vec<(String, PathBuf)> {
             continue;
         }
 
-        let base = Path::new("/sys/class/input").join(&fname).join("device");
+        let base = Path::new("/sys/class/input")
+            .join(&fname)
+            .join("device");
 
         let read = |rel: &str| {
             fs::read_to_string(base.join(rel))
@@ -98,7 +101,7 @@ pub fn report() -> Vec<String> {
 }
 
 /// Wait for readability on a file descriptor.
-fn wait_readable(fd: i32, timeout: Duration) -> bool {
+fn wait_readable(fd: RawFd, timeout: Duration) -> bool {
     let mut pfd = libc::pollfd {
         fd,
         events: libc::POLLIN,
@@ -113,55 +116,129 @@ fn wait_readable(fd: i32, timeout: Duration) -> bool {
     }
 }
 
-/// Identify a PN557W event device from a udev event.
-fn button_path(socket: &MonitorSocket) -> Option<PathBuf> {
-    for event in socket.iter() {
-        if event.event_type() != EventType::Add {
-            continue;
+/// Create an inotify monitor for /dev/input.
+fn create_monitor() -> Option<RawFd> {
+    let fd = unsafe {
+        libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK)
+    };
+
+    if fd < 0 {
+        return None;
+    }
+
+    let directory = b"/dev/input\0";
+
+    let watch = unsafe {
+        libc::inotify_add_watch(
+            fd,
+            directory.as_ptr() as *const libc::c_char,
+            libc::IN_CREATE | libc::IN_MOVED_TO,
+        )
+    };
+
+    if watch < 0 {
+        unsafe {
+            libc::close(fd);
+        }
+        return None;
+    }
+
+    Some(fd)
+}
+
+/// Check whether an event node belongs to the PN557W button.
+fn is_button_device(path: &Path) -> bool {
+    let Some(filename) = path.file_name() else {
+        return false;
+    };
+
+    let filename = filename.to_string_lossy();
+
+    if !filename.starts_with("event") {
+        return false;
+    }
+
+    let base = Path::new("/sys/class/input")
+        .join(filename.as_ref())
+        .join("device");
+
+    let name = fs::read_to_string(base.join("name"))
+        .unwrap_or_default();
+
+    let key = fs::read_to_string(base.join("capabilities/key"))
+        .unwrap_or_default();
+
+    looks_like_button(name.trim(), &key)
+}
+
+/// Aligned buffer for reading inotify events.
+#[repr(align(8))]
+struct AlignedBuffer([u8; 4096]);
+
+/// Read newly created event devices from inotify.
+fn read_new_devices(fd: RawFd) -> Vec<PathBuf> {
+    let mut buffer = AlignedBuffer([0u8; 4096]);
+    let mut paths = Vec::new();
+
+    loop {
+        let count = unsafe {
+            libc::read(
+                fd,
+                buffer.0.as_mut_ptr() as *mut libc::c_void,
+                buffer.0.len(),
+            )
+        };
+
+        if count <= 0 {
+            break;
         }
 
-        if event.subsystem().is_none_or(|s| s != "input") {
-            continue;
-        }
+        let count = count as usize;
+        let mut offset = 0;
 
-        let path = event.devnode()?;
+        while offset + mem::size_of::<libc::inotify_event>() <= count {
+            let event = unsafe {
+                std::ptr::read_unaligned(
+                    buffer.0.as_ptr().add(offset)
+                        as *const libc::inotify_event,
+                )
+            };
 
-        let filename = path.file_name()?.to_string_lossy();
+            let header_size = mem::size_of::<libc::inotify_event>();
+            let name_start = offset + header_size;
+            let name_end = name_start + event.len as usize;
 
-        if !filename.starts_with("event") {
-            continue;
-        }
+            if name_end > count {
+                break;
+            }
 
-        let sysname = event.sysname().to_string_lossy();
+            let relevant = event.mask
+                & (libc::IN_CREATE | libc::IN_MOVED_TO)
+                != 0;
 
-        let base = Path::new("/sys/class/input")
-            .join(sysname.as_ref())
-            .join("device");
+            if relevant && event.mask & libc::IN_ISDIR == 0 {
+                let name_data = &buffer.0[name_start..name_end];
 
-        let name = event
-            .property_value("NAME")
-            .and_then(|s| s.to_str())
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                fs::read_to_string(base.join("name"))
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string()
-            });
+                if let Some(end) = name_data.iter().position(|&b| b == 0) {
+                    let name = OsStr::from_bytes(&name_data[..end]);
 
-        let key = fs::read_to_string(base.join("capabilities/key"))
-            .unwrap_or_default();
+                    let path = Path::new("/dev/input").join(name);
 
-        if looks_like_button(&name, &key) {
-            return Some(path.to_path_buf());
+                    if is_button_device(&path) {
+                        paths.push(path);
+                    }
+                }
+            }
+
+            offset = name_end;
         }
     }
 
-    None
+    paths
 }
 
 /// Wait for the actual button key after the device appears.
-fn wait_for_button(path: &Path) -> bool {
+fn wait_for_button(path: &Path, deadline: Instant) -> bool {
     let Ok(mut dev) = Device::open(path) else {
         return false;
     };
@@ -173,8 +250,6 @@ fn wait_for_button(path: &Path) -> bool {
     if dev.set_nonblocking(true).is_err() {
         return false;
     }
-
-    let deadline = Instant::now() + CONFIRMATION_WINDOW;
 
     while Instant::now() < deadline {
         match dev.fetch_events() {
@@ -204,49 +279,64 @@ fn wait_for_button(path: &Path) -> bool {
 }
 
 pub struct Button {
-    monitor: Option<MonitorSocket>,
+    monitor: Option<RawFd>,
 }
 
 impl Default for Button {
     fn default() -> Self {
-        let monitor = MonitorBuilder::new()
-            .and_then(|m| m.match_subsystem("input"))
-            .and_then(|m| m.listen())
-            .ok();
-
-        Self { monitor }
+        Self {
+            monitor: create_monitor(),
+        }
     }
 }
 
 impl Button {
-    /// Never scans /dev/input repeatedly.
-    /// Returns true only when an Add event is followed by the real button key.
+    /// Detects device creation and confirms the actual button key.
     pub fn pressed(&mut self) -> bool {
         if self.monitor.is_none() {
-            self.monitor = MonitorBuilder::new()
-                .and_then(|m| m.match_subsystem("input"))
-                .and_then(|m| m.listen())
-                .ok();
+            self.monitor = create_monitor();
         }
-    
-        let Some(socket) = self.monitor.as_ref() else {
+
+        let Some(fd) = self.monitor else {
             return false;
         };
-    
-        if !wait_readable(socket.as_raw_fd(), CONFIRMATION_WINDOW) {
-            return false;
+
+        let deadline = Instant::now() + CONFIRMATION_WINDOW;
+
+        loop {
+            let now = Instant::now();
+
+            if now >= deadline {
+                return false;
+            }
+
+            if !wait_readable(fd, deadline - now) {
+                return false;
+            }
+
+            let paths = read_new_devices(fd);
+
+            for path in paths {
+                if wait_for_button(&path, deadline) {
+                    return true;
+                }
+            }
         }
-    
-        let Some(path) = button_path(socket) else {
-            return false;
-        };
-    
-        wait_for_button(&path)
     }
 
-    /// Kept for compatibility with daemon.rs.
+    /// Close the monitor. It will be recreated when needed.
     pub fn close(&mut self) {
-        self.monitor = None;
+        if let Some(fd) = self.monitor.take() {
+            unsafe {
+                libc::close(fd);
+            }
+        }
+    }
+}
+
+impl Drop for Button {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
